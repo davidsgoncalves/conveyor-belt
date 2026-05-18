@@ -5,7 +5,9 @@ description: Pipeline runner com isolamento de contexto. Carrega uma esteira (se
 
 # conveyor-belt (/cb)
 
-Executor de pipelines com **isolamento de contexto por step**. Cada passo da esteira roda como subagent — recebe input, devolve output. O contexto principal só conhece o nome dos steps e a ordem; nunca carrega as instruções/skills internas de steps que não vai executar.
+Executor de pipelines com **isolamento de contexto por step**. Cada passo da esteira roda como subagent por padrão — recebe input, devolve output. O contexto principal só conhece o nome dos steps e a ordem; só carrega instruções/skills internas de um step quando chega a vez dele (e nesse caso só pra repassar ao subagent).
+
+Steps podem ser declarados como `mode: inline` quando a interação com o usuário é necessária (ex: Q&A de uma skill interativa). Nesse caso o step roda no contexto principal e o isolamento é abdicado conscientemente — ver "Restrições".
 
 ## Invocação
 
@@ -39,22 +41,24 @@ description: <o que essa esteira faz>
 # <Título>
 
 ## Step 1 — <nome curto>
-- subagent_type: <tipo do agent ou "general-purpose">
+- mode: <inline | subagent>     # opcional, default: subagent
+- subagent_type: <tipo do agent ou "general-purpose">   # exigido se mode: subagent
 - skills: [skill-a, skill-b]   # opcional
 - input: <descrição do que esse step recebe>
 - output: <descrição do que esse step DEVE devolver>
 - instructions: |
-    <prompt completo do subagent — instruções, regras, formato de saída>
+    <prompt completo do step — instruções, regras, formato de saída>
 
 ## Step 2 — ...
 (mesma estrutura)
 ```
 
 Campos por step:
-- **subagent_type** (obrigatório): qual agent usar. `general-purpose` é o default seguro.
-- **skills** (opcional): skills que o subagent pode invocar. Mencionar no prompt do subagent.
+- **mode** (opcional, default `subagent`): `subagent` roda como `Agent` isolado; `inline` roda no contexto principal e permite Q&A com o usuário. Usar `inline` apenas quando interação é genuinamente necessária — ver "Restrições".
+- **subagent_type** (obrigatório se `mode: subagent`): qual agent usar. `general-purpose` é o default seguro. Ignorado quando `mode: inline`.
+- **skills** (opcional): skills que o step pode invocar. Mencionar no prompt.
 - **output** (opcional): formato esperado, documentação para quem desenha a esteira. Pode ser inferido das `instructions`.
-- **instructions** (obrigatório): bloco YAML literal (`|`) com o prompt do subagent. Tudo que ele precisa saber pra fazer o trabalho — incluindo onde buscar o que precisa (conversa, arquivo, output do step anterior).
+- **instructions** (obrigatório): bloco YAML literal (`|`) com o prompt do step. Tudo que ele precisa saber pra fazer o trabalho — incluindo onde buscar o que precisa (conversa, arquivo, output do step anterior) e como declarar o output ao fim.
 
 A esteira não tem "input" formal. Cada step recebe apenas suas `instructions`. Quando um step depende do anterior, o output do step anterior é anexado automaticamente como `--- previous step output ---` no fim do prompt; cabe às `instructions` dizerem se e como usar isso.
 
@@ -65,13 +69,15 @@ Ao invocar:
 1. **Carregar a esteira** (ver "Resolução"). Ler o arquivo. Identificar steps em ordem.
 2. **Anunciar em uma linha**: `Esteira: <nome> · <N> steps`. Sem listar steps.
 3. **Para cada step, em ordem**:
-   - Chamar `Agent` tool com `subagent_type` declarado.
-   - `prompt` do subagent = `instructions` do step, literal. Para o Step 1, nada mais é anexado. Para steps seguintes, anexar o output do step anterior no fim, no formato:
+   - Montar o `prompt` do step = `instructions` literal. Para o Step 1, nada mais é anexado. Para steps seguintes, anexar o output do step anterior no fim, no formato:
      ```
      --- previous step output ---
      <output>
      ```
-   - Aguardar retorno. Capturar como `step_<N>_output`.
+   - Executar conforme `mode`:
+     - **`mode: subagent`** (default): chamar `Agent` tool com `subagent_type` declarado, passando o prompt montado. Aguardar retorno.
+     - **`mode: inline`**: executar as `instructions` no contexto principal. Q&A com o usuário é permitida aqui — siga o prompt e interaja conforme as `instructions` exigirem. Ao fim do trabalho, declarar o output no formato definido pelas `instructions` (linha única identificável, ex: `SPEC: <caminho>`) — essa linha é o `step_<N>_output`.
+   - Capturar o output como `step_<N>_output`.
    - Anunciar em uma linha: `Step <N> ok.` (sem dump do output a menos que seja curto e útil).
 4. **Ao fim**: entregar `step_<último>_output` ao usuário em formato apropriado.
 
@@ -93,9 +99,10 @@ Tudo o resto — output truncado, formato ligeiramente diferente, retry de rede,
 
 ## Restrições
 
-- **Nunca executar trabalho de um step diretamente no contexto principal.** Sempre via `Agent`. O ponto da esteira é isolamento.
-- **Não ler skills/instruções de steps que ainda não chegou a vez.** O main só precisa saber o nome, subagent_type e I/O. As instruções detalhadas vão direto pro subagent quando ele for chamado.
-- **Não mesclar steps.** Se a esteira tem 3 steps, são 3 chamadas de `Agent`. Não otimizar "ah, junto 1 e 2".
+- **Steps `mode: subagent` (default) nunca executam no contexto principal.** Sempre via `Agent`. Isolamento é a regra.
+- **`mode: inline` é exceção pra Q&A genuína com o usuário** (ex: invocar uma skill interativa que faz perguntas). NÃO usar inline pra "evitar criar subagent", reduzir latência, ou simplificar a esteira. Cada step inline carrega seu trabalho no contexto principal e gasta tokens que não voltam — usar com parcimônia, idealmente só no Step 1 quando a esteira precisa coletar input do usuário.
+- **Não ler skills/instruções de steps que ainda não chegou a vez.** O main só precisa saber nome, mode e I/O. As instruções detalhadas só são consultadas quando o step entra em execução.
+- **Não mesclar steps.** Se a esteira tem 3 steps, são 3 execuções separadas. Não otimizar "ah, junto 1 e 2".
 - **Não criar a esteira em runtime.** Se o usuário pediu `/cb foo` e `foo.md` não existe, é erro — não tentar adivinhar steps.
 
 ## Output ao usuário
