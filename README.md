@@ -27,7 +27,9 @@ description: <o que essa esteira faz>
 # <Título>
 
 ## Step 1 — <nome curto>
-- subagent_type: general-purpose
+- mode: <inline | subagent | conveyor>   # opcional, default: subagent
+- subagent_type: general-purpose   # exigido se mode: subagent
+- conveyor: <sub-esteira>          # exigido se mode: conveyor
 - skills: [skill-a, skill-b]   # opcional
 - input: <descrição do que esse step recebe>
 - output: <descrição do que esse step DEVE devolver>
@@ -39,10 +41,15 @@ description: <o que essa esteira faz>
 
 O output do step anterior é anexado automaticamente ao prompt do próximo step como `--- previous step output ---`.
 
+### Composição de esteiras (`mode: conveyor`)
+
+Um step pode rodar **outra esteira** como sub-pipeline, passando adiante o output final dela. O `--- previous step output ---` do pai é injetado no Step 1 da sub-esteira, então a sub-esteira funciona nos dois modos sem flag: standalone (`/cb <sub-esteira>`) ela infere da conversa; chamada por outra esteira, ela recebe o input upstream. Recomendação: no máximo 1 nível de aninhamento (sem enforcement).
+
 ## Princípios
 
 - **Isolamento**: cada step é uma chamada `Agent` separada. Nunca executar trabalho de step no contexto principal.
 - **Não-interrupção**: roda até o fim sem perguntar. Pausa só em caso grave (operação destrutiva, credencial ausente, ambiguidade que muda o resultado final).
 - **Sem improvisação**: se a esteira não existe, falha com mensagem clara — não inventa steps.
+- **Composição**: `mode: conveyor` deixa uma esteira reusar outra como bloco. Recomendação de até 1 nível de aninhamento.
 
 Veja `SKILL.md` para a especificação completa.
